@@ -1,0 +1,1158 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Kitchen Exhaust Fan — IoT & ML Dashboard</title>
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            iot: {
+              bg: '#090d16',
+              card: '#111827',
+              border: '#1f2937',
+              accent: '#38bdf8'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Chart.js via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- MQTT.js via CDN (Mendukung WSS untuk GitHub Pages HTTPS) -->
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+
+  <style>
+    @keyframes fan-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes danger-flash {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55), inset 0 0 24px rgba(239, 68, 68, 0.12);
+        border-color: rgba(239, 68, 68, 0.9);
+      }
+      50% {
+        box-shadow: 0 0 28px 4px rgba(239, 68, 68, 0.35), inset 0 0 36px rgba(239, 68, 68, 0.25);
+        border-color: rgba(252, 165, 165, 1);
+      }
+    }
+
+    .fan-spinning {
+      animation: fan-spin var(--fan-duration, 1.2s) linear infinite;
+      transform-origin: center;
+    }
+
+    .danger-banner-active {
+      animation: danger-flash 1.1s ease-in-out infinite;
+    }
+
+    /* Custom Range Slider */
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2px solid #0f172a;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+    }
+
+    input[type="range"]:disabled::-webkit-slider-thumb {
+      background: #475569;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="bg-iot-bg text-slate-100 min-h-screen antialiased selection:bg-sky-500/30">
+
+  <!-- Top Navigation Bar -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500/20 to-cyan-500/10 border border-sky-500/30 flex items-center justify-center">
+          <svg class="w-6 h-6 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 10c0-3.5 2.5-6 5-6 1.5 0 2.5 1 2.5 2.5 0 2.5-3 3.5-5.5 3.5" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14 12c3.5 0 6 2.5 6 5 0 1.5-1 2.5-2.5 2.5-2.5 0-3.5-3-3.5-5.5" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 14c0 3.5-2.5 6-5 6-1.5 0-2.5-1-2.5-2.5 0-2.5 3-3.5 5.5-3.5" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10 12c-3.5 0-6-2.5-6-5 0-1.5 1-2.5 2.5-2.5 2.5 0 3.5 3 3.5 5.5" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">
+            Smart Kitchen Exhaust Fan
+          </h1>
+          <p class="text-xs text-slate-400">
+            ESP32 + Decision Tree ML • Telemetry 500ms
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <!-- Connection Badge -->
+        <div id="connBadge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-900 border border-slate-700 text-slate-300">
+          <span id="connDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="connText">Menghubungkan...</span>
+        </div>
+
+        <!-- Demo Mode Quick Toggle -->
+        <button id="btnDemoToggle" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span id="btnDemoLabel">Mode Simulasi: OFF</span>
+        </button>
+
+        <!-- Settings Modal Button -->
+        <button id="btnOpenSettings" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          Koneksi
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Simulation Toolbar (tampil hanya saat Mode Simulasi aktif) -->
+    <section id="simToolbar" class="hidden rounded-2xl border border-sky-500/30 bg-sky-950/20 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2 text-xs sm:text-sm text-sky-300">
+        <span class="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 font-semibold text-sky-200">SIMULASI</span>
+        <span>Mengirim data dummy tiap 500ms untuk uji UI tanpa hardware ESP32. Pilih skenario:</span>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button onclick="setSimScenario('auto')" class="sim-scen-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 cursor-pointer">Siklus Otomatis</button>
+        <button onclick="setSimScenario(0)" class="sim-scen-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 cursor-pointer">Kelas 0: Standby</button>
+        <button onclick="setSimScenario(1)" class="sim-scen-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 cursor-pointer">Kelas 1: Memasak</button>
+        <button onclick="setSimScenario(2)" class="sim-scen-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 cursor-pointer">Kelas 2: Asap Pekat</button>
+      </div>
+    </section>
+
+    <!-- 1. KARTU STATUS UTAMA (STATUS BANNER) -->
+    <section id="statusBanner"
+      class="rounded-2xl border-2 border-emerald-500/40 bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-900 p-5 sm:p-6 transition-all duration-300 shadow-lg">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="flex items-start sm:items-center gap-4">
+          <div id="statusIconWrap"
+            class="w-14 h-14 shrink-0 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+            <!-- Icon injected dynamically -->
+            <svg id="statusIconSvg" class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2 mb-1">
+              <span id="statusClassBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                KELAS 0 • DECISION TREE
+              </span>
+              <span id="statusModeBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                MODE: AUTO
+              </span>
+            </div>
+            <h2 id="statusTitle" class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+              STANDBY / AMAN
+            </h2>
+            <p id="statusSubtitle" class="text-sm text-slate-300 mt-0.5">
+              Kualitas udara dapur bersih. Exhaust fan dalam kondisi mati (0%).
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between md:flex-col md:items-end gap-1 border-t md:border-t-0 border-slate-800 pt-3 md:pt-0 text-right">
+          <span class="text-xs uppercase tracking-wider text-slate-400">Pembaruan Terakhir</span>
+          <span id="lastUpdateText" class="font-mono text-sm sm:text-base font-semibold text-slate-200">--:--:--</span>
+          <span id="deviceTopicText" class="text-[11px] font-mono text-slate-500">ID: kitchen-esp32-01</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. KARTU METRIK & GAUGE REAL-TIME -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-5">
+
+      <!-- Card Suhu (DS18B20) -->
+      <div class="rounded-2xl border border-slate-800 bg-iot-card p-5 shadow-md flex flex-col justify-between">
+        <div class="flex items-start justify-between">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Suhu Dapur (DS18B20)</p>
+            <div class="mt-2 flex items-baseline gap-1.5">
+              <span id="tempValue" class="text-4xl font-extrabold font-mono text-white">--.-</span>
+              <span class="text-lg font-semibold text-slate-400">°C</span>
+            </div>
+          </div>
+          <div id="tempIconBox" class="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
+            <!-- Thermometer Icon -->
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z" />
+              <circle cx="11.5" cy="17.5" r="1.5" fill="currentColor" />
+            </svg>
+          </div>
+        </div>
+        <div class="mt-5">
+          <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+            <span>Rentang Normal: 20–35°C</span>
+            <span id="tempStatusLabel" class="font-semibold text-sky-400">Normal</span>
+          </div>
+          <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="tempGaugeBar" class="h-full bg-gradient-to-r from-sky-500 to-amber-500 rounded-full transition-all duration-300" style="width: 30%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card Kadar Asap & Laju Kenaikan (MQ-2) -->
+      <div class="rounded-2xl border border-slate-800 bg-iot-card p-5 shadow-md flex flex-col justify-between">
+        <div class="flex items-start justify-between">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Kadar Gas / Asap (MQ-2 ADC)</p>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span id="smokeValue" class="text-4xl font-extrabold font-mono text-white">----</span>
+              <span class="text-xs font-mono text-slate-400">/ 4095</span>
+            </div>
+          </div>
+          <!-- Delta Smoke Indicator -->
+          <div id="deltaBadge" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-slate-300">
+            <span id="deltaArrow">→</span>
+            <span id="deltaValue">0</span>
+          </div>
+        </div>
+
+        <div class="mt-5">
+          <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+            <span>Laju Kenaikan (<code class="text-slate-300">deltaSmoke</code>)</span>
+            <span id="smokePercentLabel" class="font-mono text-slate-300">0% ADC</span>
+          </div>
+          <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="smokeGaugeBar" class="h-full bg-gradient-to-r from-emerald-500 via-amber-500 to-red-500 rounded-full transition-all duration-300" style="width: 10%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card Kecepatan Kipas Exhaust (PWM + Animasi Baling-Baling) -->
+      <div class="rounded-2xl border border-slate-800 bg-iot-card p-5 shadow-md flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">Kecepatan Kipas Exhaust</p>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span id="fanPercentValue" class="text-4xl font-extrabold font-mono text-white">0</span>
+              <span class="text-lg font-semibold text-slate-400">%</span>
+            </div>
+            <p class="text-xs font-mono text-slate-400 mt-1">
+              PWM Output: <span id="fanPwmValue" class="text-sky-400 font-semibold">0</span> / 255
+            </p>
+          </div>
+
+          <!-- Animated Fan Blades SVG -->
+          <div class="w-20 h-20 rounded-2xl bg-slate-900 border border-slate-700/80 flex items-center justify-center relative">
+            <svg id="fanBladesSvg" class="w-14 h-14 text-sky-400" viewBox="0 0 100 100" fill="currentColor">
+              <circle cx="50" cy="50" r="9" class="text-slate-200" fill="currentColor" />
+              <path d="M50 40 C42 25, 42 10, 52 8 C62 7, 64 22, 54 40 Z" opacity="0.9" />
+              <path d="M60 50 C75 42, 90 42, 92 52 C93 62, 78 64, 60 54 Z" opacity="0.9" />
+              <path d="M50 60 C58 75, 58 90, 48 92 C38 93, 36 78, 46 60 Z" opacity="0.9" />
+              <path d="M40 50 C25 58, 10 58, 8 48 C7 38, 22 36, 40 46 Z" opacity="0.9" />
+            </svg>
+          </div>
+        </div>
+
+        <div class="mt-4">
+          <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+            <span>Status Motor</span>
+            <span id="fanStateLabel" class="font-semibold text-slate-300">Diam (0%)</span>
+          </div>
+          <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="fanGaugeBar" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width: 0%;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. GRAFIK REAL-TIME + PANEL KONTROL -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+
+      <!-- Live Line Chart (2 kolom pada layar besar) -->
+      <div class="lg:col-span-2 rounded-2xl border border-slate-800 bg-iot-card p-5 shadow-md">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 class="text-base font-bold text-white">Grafik Sensor Real-Time</h3>
+            <p class="text-xs text-slate-400">Riwayat 30 titik data terakhir • Kadar Asap (ADC) & Suhu (°C)</p>
+          </div>
+          <div class="flex items-center gap-4 text-xs">
+            <span class="inline-flex items-center gap-1.5 text-amber-400">
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span> Asap (smokeRaw)
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-sky-400">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span> Suhu (tempC)
+            </span>
+          </div>
+        </div>
+        <div class="relative h-72 w-full">
+          <canvas id="telemetryChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Mode Kontrol (Auto Decision Tree vs Manual Override) -->
+      <div class="rounded-2xl border border-slate-800 bg-iot-card p-5 shadow-md flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-base font-bold text-white">Kontrol Exhaust Fan</h3>
+              <p class="text-xs text-slate-400">Pilih Mode Otomatis ML atau Manual</p>
+            </div>
+          </div>
+
+          <!-- Toggle Switch AUTO vs MANUAL -->
+          <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-3 mb-5">
+            <div>
+              <p id="modeTitle" class="text-sm font-bold text-emerald-400">AUTO (Decision Tree)</p>
+              <p id="modeDesc" class="text-xs text-slate-400">ESP32 mengatur PWM otomatis</p>
+            </div>
+
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input id="modeSwitch" type="checkbox" class="sr-only peer" />
+              <div class="w-14 h-7 bg-emerald-600/40 border border-emerald-500/50 peer-focus:outline-none rounded-full peer peer-checked:bg-sky-600/50 peer-checked:border-sky-400 transition-colors after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-7"></div>
+            </label>
+          </div>
+
+          <!-- Manual Controls Container -->
+          <div id="manualControlsBox" class="space-y-4 transition-opacity duration-200 opacity-50 pointer-events-none">
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Preset Kecepatan</p>
+              <div class="grid grid-cols-3 gap-2">
+                <button type="button" data-pwm="0"
+                  class="preset-btn px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-xs font-bold text-slate-200 transition cursor-pointer">
+                  Mati<br><span class="text-[11px] font-normal text-slate-400">0% (0)</span>
+                </button>
+                <button type="button" data-pwm="180"
+                  class="preset-btn px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-amber-500/20 hover:border-amber-500/50 text-xs font-bold text-amber-300 transition cursor-pointer">
+                  Pelan<br><span class="text-[11px] font-normal text-slate-400">70% (180)</span>
+                </button>
+                <button type="button" data-pwm="255"
+                  class="preset-btn px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-sky-500/20 hover:border-sky-500/50 text-xs font-bold text-sky-300 transition cursor-pointer">
+                  Maksimal<br><span class="text-[11px] font-normal text-slate-400">100% (255)</span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between text-xs mb-2">
+                <span class="font-semibold uppercase tracking-wider text-slate-400">Slider PWM Manual</span>
+                <span class="font-mono font-bold text-sky-400">
+                  <span id="sliderPwmReadout">0</span> / 255 (<span id="sliderPctReadout">0</span>%)
+                </span>
+              </div>
+              <input id="pwmSlider" type="range" min="0" max="255" value="0" disabled
+                class="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer" />
+              <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                <span>0</span>
+                <span>128</span>
+                <span>180</span>
+                <span>255</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="controlLockNotice" class="mt-4 pt-3 border-t border-slate-800 text-xs text-slate-400 flex items-center gap-2">
+          <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+          <span>Aktifkan switch ke <b>MANUAL</b> untuk mengendalikan kipas secara langsung.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. LOG AKTIVITAS & PERINGATAN -->
+    <section class="rounded-2xl border border-slate-800 bg-iot-card p-5 shadow-md">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h3 class="text-base font-bold text-white">Log Aktivitas & Perubahan Kelas</h3>
+          <p class="text-xs text-slate-400">Mencatat transisi klasifikasi Decision Tree dan perubahan mode kontrol</p>
+        </div>
+        <button id="btnClearLog" type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition cursor-pointer">
+          Bersihkan Log
+        </button>
+      </div>
+
+      <div class="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800">
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead class="bg-slate-900/95 text-slate-400 uppercase text-[11px] tracking-wider sticky top-0">
+            <tr>
+              <th class="py-3 px-4 border-b border-slate-800">Timestamp</th>
+              <th class="py-3 px-4 border-b border-slate-800">Peristiwa / Transisi</th>
+              <th class="py-3 px-4 border-b border-slate-800">Asap (ADC)</th>
+              <th class="py-3 px-4 border-b border-slate-800">Suhu</th>
+              <th class="py-3 px-4 border-b border-slate-800">Kipas</th>
+            </tr>
+          </thead>
+          <tbody id="activityLogBody" class="divide-y divide-slate-800/70">
+            <tr id="emptyLogRow">
+              <td colspan="5" class="py-6 text-center text-slate-500 text-xs">
+                Belum ada perubahan status yang tercatat. Menunggu data dari ESP32...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Pengaturan Koneksi MQTT (GitHub Pages HTTPS Ready) -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-white">Pengaturan Koneksi IoT (MQTT WSS)</h3>
+        <button id="btnCloseSettings" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <p class="text-xs text-slate-400 mb-4">
+        Menggunakan protokol <b>MQTT over WebSocket Secure (WSS)</b> agar dashboard berjalan mulus di <b>GitHub Pages (HTTPS)</b> tanpa error Mixed Content.
+      </p>
+
+      <form id="settingsForm" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Broker WebSocket URL (WSS)</label>
+          <input id="inputBrokerUrl" type="text" required
+            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+            placeholder="wss://broker.emqx.io:8084/mqtt" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Device ID (Harus sama dengan ESP32)</label>
+          <input id="inputDeviceId" type="text" required
+            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+            placeholder="kitchen-esp32-01" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Username (Opsional)</label>
+            <input id="inputUsername" type="text"
+              class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+              placeholder="kosongkan jika publik" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Password (Opsional)</label>
+            <input id="inputPassword" type="password"
+              class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+              placeholder="••••••••" />
+          </div>
+        </div>
+
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" id="btnCancelSettings" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer">Simpan & Hubungkan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. KONFIGURASI & STATE APLIKASI
+    // =========================================================================
+    const MAX_CHART_POINTS = 30;
+    const DEFAULT_CONFIG = {
+      brokerUrl: 'wss://broker.emqx.io:8084/mqtt',
+      deviceId: 'kitchen-esp32-01',
+      username: '',
+      password: ''
+    };
+
+    let config = loadConfig();
+    let mqttClient = null;
+    let isSimulating = false;
+    let simTimer = null;
+    let simScenario = 'auto';
+    let simStep = 0;
+
+    let currentState = {
+      smokeRaw: 0,
+      prevSmokeRaw: 0,
+      deltaSmoke: 0,
+      tempC: 28.0,
+      kitchenClass: 0,
+      fanPwm: 0,
+      fanPercent: 0,
+      mode: 'AUTO'
+    };
+
+    let lastLoggedClass = null;
+    let lastLoggedMode = null;
+    let controlPendingUntil = 0;
+
+    const CLASS_META = {
+      0: {
+        title: 'STANDBY / AMAN',
+        badge: 'KELAS 0 • AMAN',
+        subtitle: 'Kualitas udara dapur bersih. Exhaust fan dalam kondisi mati (0%).',
+        bannerClass: 'border-emerald-500/40 bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-900',
+        iconWrapClass: 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400',
+        badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+        danger: false,
+        iconSvg: `<path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />`
+      },
+      1: {
+        title: 'MEMASAK RINGAN / MEREBUS',
+        badge: 'KELAS 1 • AKTIF PELAN',
+        subtitle: 'Terdeteksi aktivitas memasak ringan. Exhaust fan berputar pelan (70% / PWM 180).',
+        bannerClass: 'border-amber-500/50 bg-gradient-to-r from-amber-950/60 via-slate-900 to-slate-900',
+        iconWrapClass: 'bg-amber-500/20 border-amber-500/40 text-amber-400',
+        badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+        danger: false,
+        iconSvg: `<path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />`
+      },
+      2: {
+        title: 'ASAP PEKAT — PERINGATAN!',
+        badge: 'KELAS 2 • BAHAYA / MAKSIMAL',
+        subtitle: 'Asap pekat atau memasak berat terdeteksi! Exhaust fan dipacu maksimal (100% / PWM 255).',
+        bannerClass: 'border-red-500 bg-gradient-to-r from-red-950/80 via-red-950/30 to-slate-900 danger-banner-active',
+        iconWrapClass: 'bg-red-500/25 border-red-500/60 text-red-400 animate-pulse',
+        badgeClass: 'bg-red-500/25 text-red-200 border-red-400/60 animate-pulse',
+        danger: true,
+        iconSvg: `<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />`
+      }
+    };
+
+    // =========================================================================
+    // 2. INISIALISASI CHART.JS (30 TITIK DATA TERAKHIR)
+    // =========================================================================
+    const ctx = document.getElementById('telemetryChart').getContext('2d');
+    const telemetryChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Asap (smokeRaw)',
+            data: [],
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            borderWidth: 2.2,
+            tension: 0.3,
+            fill: true,
+            pointRadius: 2,
+            yAxisID: 'ySmoke'
+          },
+          {
+            label: 'Suhu (°C)',
+            data: [],
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.08)',
+            borderWidth: 2.2,
+            tension: 0.3,
+            fill: false,
+            pointRadius: 2,
+            yAxisID: 'yTemp'
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a',
+            borderColor: '#334155',
+            borderWidth: 1,
+            titleColor: '#e2e8f0',
+            bodyColor: '#cbd5e1'
+          }
+        },
+        scales: {
+          x: {
+            grid: { color: 'rgba(51, 65, 85, 0.35)' },
+            ticks: { color: '#94a3b8', maxTicksLimit: 8, font: { size: 10 } }
+          },
+          ySmoke: {
+            type: 'linear',
+            position: 'left',
+            min: 0,
+            max: 4095,
+            grid: { color: 'rgba(51, 65, 85, 0.35)' },
+            ticks: { color: '#fbbf24', font: { size: 10 } },
+            title: { display: true, text: 'ADC MQ-2', color: '#fbbf24', font: { size: 10 } }
+          },
+          yTemp: {
+            type: 'linear',
+            position: 'right',
+            suggestedMin: 20,
+            suggestedMax: 60,
+            grid: { drawOnChartArea: false },
+            ticks: { color: '#38bdf8', font: { size: 10 } },
+            title: { display: true, text: 'Suhu (°C)', color: '#38bdf8', font: { size: 10 } }
+          }
+        }
+      }
+    });
+
+    function pushChartData(timeLabel, smokeRaw, tempC) {
+      const { labels, datasets } = telemetryChart.data;
+      labels.push(timeLabel);
+      datasets[0].data.push(smokeRaw);
+      datasets[1].data.push(tempC);
+
+      if (labels.length > MAX_CHART_POINTS) {
+        labels.shift();
+        datasets[0].data.shift();
+        datasets[1].data.shift();
+      }
+      telemetryChart.update('none');
+    }
+
+    // =========================================================================
+    // 3. PEMBARUAN UI REAL-TIME
+    // =========================================================================
+    function handleIncomingTelemetry(payload) {
+      const smokeRaw = clampInt(payload.smokeRaw ?? 0, 0, 4095);
+      const deltaSmoke = Number.isFinite(Number(payload.deltaSmoke)) ? Math.round(Number(payload.deltaSmoke)) : 0;
+      const tempC = Number.isFinite(Number(payload.tempC)) ? Number(payload.tempC) : 0;
+      const kitchenClass = [0, 1, 2].includes(Number(payload.kitchenClass)) ? Number(payload.kitchenClass) : 0;
+      const fanPwm = clampInt(payload.fanPwm ?? 0, 0, 255);
+      const fanPercent = Number.isFinite(Number(payload.fanPercent))
+        ? clampInt(payload.fanPercent, 0, 100)
+        : Math.round((fanPwm / 255) * 100);
+      const mode = (payload.mode === 'MANUAL') ? 'MANUAL' : 'AUTO';
+
+      const nowStr = new Date().toLocaleTimeString('id-ID', { hour12: false });
+
+      currentState = { smokeRaw, deltaSmoke, tempC, kitchenClass, fanPwm, fanPercent, mode };
+
+      // Sinkronkan toggle switch dengan mode aktual ESP32 (di luar jeda kirim perintah 1.5 detik)
+      if (Date.now() > controlPendingUntil) {
+        const espIsManual = (mode === 'MANUAL');
+        if (modeSwitch.checked !== espIsManual) {
+          modeSwitch.checked = espIsManual;
+          updateControlUIState(espIsManual);
+        }
+        if (espIsManual && Number(pwmSlider.value) !== fanPwm) {
+          pwmSlider.value = fanPwm;
+          updateSliderReadout(fanPwm);
+        }
+      }
+
+      // 1) Update Status Banner
+      const meta = CLASS_META[kitchenClass];
+      const banner = document.getElementById('statusBanner');
+      banner.className = `rounded-2xl border-2 p-5 sm:p-6 transition-all duration-300 shadow-lg ${meta.bannerClass}`;
+
+      document.getElementById('statusIconWrap').className =
+        `w-14 h-14 shrink-0 rounded-2xl border flex items-center justify-center ${meta.iconWrapClass}`;
+      document.getElementById('statusIconSvg').innerHTML = meta.iconSvg;
+
+      const badge = document.getElementById('statusClassBadge');
+      badge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider border ${meta.badgeClass}`;
+      badge.textContent = meta.badge;
+
+      document.getElementById('statusModeBadge').textContent = `MODE: ${mode}`;
+      document.getElementById('statusTitle').textContent = meta.title;
+      document.getElementById('statusSubtitle').textContent = meta.subtitle;
+      document.getElementById('lastUpdateText').textContent = nowStr;
+
+      // 2) Update Suhu Card
+      document.getElementById('tempValue').textContent = tempC.toFixed(1);
+      const tempPct = clampInt(((tempC - 15) / 65) * 100, 0, 100);
+      document.getElementById('tempGaugeBar').style.width = `${tempPct}%`;
+      const tempLabel = document.getElementById('tempStatusLabel');
+      const tempIconBox = document.getElementById('tempIconBox');
+      if (tempC >= 45) {
+        tempLabel.textContent = 'Panas Tinggi';
+        tempLabel.className = 'font-semibold text-red-400';
+        tempIconBox.className = 'w-12 h-12 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400';
+      } else if (tempC >= 35) {
+        tempLabel.textContent = 'Hangat';
+        tempLabel.className = 'font-semibold text-amber-400';
+        tempIconBox.className = 'w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400';
+      } else {
+        tempLabel.textContent = 'Normal';
+        tempLabel.className = 'font-semibold text-sky-400';
+        tempIconBox.className = 'w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400';
+      }
+
+      // 3) Update Kadar Asap & Delta Smoke
+      document.getElementById('smokeValue').textContent = smokeRaw;
+      const smokePct = Math.round((smokeRaw / 4095) * 100);
+      document.getElementById('smokeGaugeBar').style.width = `${smokePct}%`;
+      document.getElementById('smokePercentLabel').textContent = `${smokePct}% ADC`;
+
+      const deltaBadge = document.getElementById('deltaBadge');
+      const deltaArrow = document.getElementById('deltaArrow');
+      const deltaValEl = document.getElementById('deltaValue');
+      if (deltaSmoke > 0) {
+        deltaArrow.textContent = '↑';
+        deltaValEl.textContent = `+${deltaSmoke}`;
+        deltaBadge.className = deltaSmoke >= 30
+          ? 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-xs font-mono font-bold text-red-300'
+          : 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-xs font-mono font-bold text-amber-300';
+      } else if (deltaSmoke < 0) {
+        deltaArrow.textContent = '↓';
+        deltaValEl.textContent = `${deltaSmoke}`;
+        deltaBadge.className = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-mono font-bold text-emerald-300';
+      } else {
+        deltaArrow.textContent = '→';
+        deltaValEl.textContent = '0';
+        deltaBadge.className = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-slate-300';
+      }
+
+      // 4) Update Kecepatan Kipas & Animasi Baling-Baling
+      document.getElementById('fanPercentValue').textContent = fanPercent;
+      document.getElementById('fanPwmValue').textContent = fanPwm;
+      document.getElementById('fanGaugeBar').style.width = `${fanPercent}%`;
+
+      const fanSvg = document.getElementById('fanBladesSvg');
+      const fanStateLabel = document.getElementById('fanStateLabel');
+
+      if (fanPwm <= 0 || fanPercent <= 0) {
+        fanSvg.style.removeProperty('--fan-duration');
+        fanSvg.setAttribute('class', 'w-14 h-14 text-slate-600');
+        fanStateLabel.textContent = 'Diam (0%)';
+        fanStateLabel.className = 'font-semibold text-slate-400';
+      } else {
+        // Hitung kecepatan rotasi: ~1.2s pada 70% (180), ~0.35s pada 100% (255)
+        let durationSec;
+        if (fanPwm <= 185) {
+          durationSec = 1.85 - (fanPwm / 180) * 0.65; // ~1.20s pada PWM 180
+        } else {
+          durationSec = 1.20 - ((fanPwm - 180) / 75) * 0.85; // ~0.35s pada PWM 255
+        }
+        fanSvg.style.setProperty('--fan-duration', `${Math.max(0.28, durationSec).toFixed(2)}s`);
+        fanSvg.setAttribute('class', `w-14 h-14 fan-spinning ${fanPercent >= 85 ? 'text-red-400' : 'text-sky-400'}`);
+
+        if (fanPercent >= 90) {
+          fanStateLabel.textContent = 'Putaran Cepat (Maksimal)';
+          fanStateLabel.className = 'font-semibold text-red-400';
+        } else {
+          fanStateLabel.textContent = 'Putaran Pelan / Sedang';
+          fanStateLabel.className = 'font-semibold text-sky-400';
+        }
+      }
+
+      // 5) Update Grafik Real-Time
+      pushChartData(nowStr, smokeRaw, tempC);
+
+      // 6) Catat ke Log Aktivitas jika kelas berubah
+      if (lastLoggedClass === null) {
+        lastLoggedClass = kitchenClass;
+        appendActivityLog(
+          nowStr,
+          `Inisialisasi sistem pada ${CLASS_META[kitchenClass].badge}`,
+          kitchenClass,
+          smokeRaw,
+          tempC,
+          fanPercent
+        );
+      } else if (lastLoggedClass !== kitchenClass) {
+        const prevName = CLASS_META[lastLoggedClass].title;
+        const nextName = CLASS_META[kitchenClass].title;
+        appendActivityLog(
+          nowStr,
+          `Status berubah: ${prevName} → ${nextName}`,
+          kitchenClass,
+          smokeRaw,
+          tempC,
+          fanPercent
+        );
+        lastLoggedClass = kitchenClass;
+      }
+
+      lastLoggedMode = mode;
+    }
+
+    function appendActivityLog(timestamp, message, kitchenClass, smokeRaw, tempC, fanPercent) {
+      const tbody = document.getElementById('activityLogBody');
+      const emptyRow = document.getElementById('emptyLogRow');
+      if (emptyRow) emptyRow.remove();
+
+      const badgeMap = {
+        0: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+        1: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+        2: 'bg-red-500/20 text-red-300 border-red-500/50'
+      };
+
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-slate-900/60 transition-colors';
+      tr.innerHTML = `
+        <td class="py-2.5 px-4 font-mono text-slate-400 whitespace-nowrap">${timestamp}</td>
+        <td class="py-2.5 px-4">
+          <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold border mr-2 ${badgeMap[kitchenClass] || badgeMap[0]}">
+            Kelas ${kitchenClass}
+          </span>
+          <span class="text-slate-200 font-medium">${escapeHtml(message)}</span>
+        </td>
+        <td class="py-2.5 px-4 font-mono text-amber-300">${smokeRaw}</td>
+        <td class="py-2.5 px-4 font-mono text-sky-300">${Number(tempC).toFixed(1)} °C</td>
+        <td class="py-2.5 px-4 font-mono text-slate-200">${fanPercent}%</td>
+      `;
+
+      tbody.prepend(tr);
+      while (tbody.children.length > 50) {
+        tbody.removeChild(tbody.lastChild);
+      }
+    }
+
+    // =========================================================================
+    // 4. KONTROL MODE AUTO / MANUAL & PENGIRIMAN PERINTAH KE ESP32
+    // =========================================================================
+    const modeSwitch = document.getElementById('modeSwitch');
+    const manualControlsBox = document.getElementById('manualControlsBox');
+    const pwmSlider = document.getElementById('pwmSlider');
+    const sliderPwmReadout = document.getElementById('sliderPwmReadout');
+    const sliderPctReadout = document.getElementById('sliderPctReadout');
+
+    modeSwitch.addEventListener('change', () => {
+      const isManual = modeSwitch.checked;
+      updateControlUIState(isManual);
+
+      const targetMode = isManual ? 'MANUAL' : 'AUTO';
+      const targetPwm = isManual ? Number(pwmSlider.value) : 0;
+      sendControlCommand(targetMode, targetPwm);
+
+      const nowStr = new Date().toLocaleTimeString('id-ID', { hour12: false });
+      appendActivityLog(
+        nowStr,
+        `Mode kontrol diubah ke ${targetMode}${isManual ? ` (PWM ${targetPwm})` : ' (Decision Tree)'}`,
+        currentState.kitchenClass,
+        currentState.smokeRaw,
+        currentState.tempC,
+        isManual ? Math.round((targetPwm / 255) * 100) : currentState.fanPercent
+      );
+    });
+
+    function updateControlUIState(isManual) {
+      const modeTitle = document.getElementById('modeTitle');
+      const modeDesc = document.getElementById('modeDesc');
+      const controlLockNotice = document.getElementById('controlLockNotice');
+
+      if (isManual) {
+        modeTitle.textContent = 'MANUAL OVERRIDE';
+        modeTitle.className = 'text-sm font-bold text-sky-400';
+        modeDesc.textContent = 'Kecepatan kipas dikontrol dari dashboard';
+        manualControlsBox.classList.remove('opacity-50', 'pointer-events-none');
+        pwmSlider.disabled = false;
+        controlLockNotice.classList.add('hidden');
+      } else {
+        modeTitle.textContent = 'AUTO (Decision Tree)';
+        modeTitle.className = 'text-sm font-bold text-emerald-400';
+        modeDesc.textContent = 'ESP32 mengatur PWM otomatis';
+        manualControlsBox.classList.add('opacity-50', 'pointer-events-none');
+        pwmSlider.disabled = true;
+        controlLockNotice.classList.remove('hidden');
+      }
+    }
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!modeSwitch.checked) return;
+        const pwm = Number(btn.dataset.pwm);
+        pwmSlider.value = pwm;
+        updateSliderReadout(pwm);
+        sendControlCommand('MANUAL', pwm);
+      });
+    });
+
+    let sliderDebounce = null;
+    pwmSlider.addEventListener('input', () => {
+      const pwm = Number(pwmSlider.value);
+      updateSliderReadout(pwm);
+      clearTimeout(sliderDebounce);
+      sliderDebounce = setTimeout(() => {
+        if (modeSwitch.checked) {
+          sendControlCommand('MANUAL', pwm);
+        }
+      }, 120);
+    });
+
+    function updateSliderReadout(pwm) {
+      sliderPwmReadout.textContent = pwm;
+      sliderPctReadout.textContent = Math.round((pwm / 255) * 100);
+    }
+
+    function sendControlCommand(mode, pwm) {
+      controlPendingUntil = Date.now() + 1500;
+      const cmd = { mode, pwm: clampInt(pwm, 0, 255) };
+
+      // Jika sedang mode simulasi, terapkan langsung ke state simulasi
+      if (isSimulating) {
+        currentState.mode = cmd.mode;
+        if (cmd.mode === 'MANUAL') {
+          currentState.fanPwm = cmd.pwm;
+          currentState.fanPercent = Math.round((cmd.pwm / 255) * 100);
+        }
+        return;
+      }
+
+      // Kirim via MQTT ke ESP32
+      if (mqttClient && mqttClient.connected) {
+        const controlTopic = `smartkitchen/${config.deviceId}/control`;
+        mqttClient.publish(controlTopic, JSON.stringify(cmd), { qos: 0, retain: false });
+      }
+    }
+
+    // =========================================================================
+    // 5. KONEKSI MQTT OVER WSS (COMPATIBLE DENGAN GITHUB PAGES HTTPS)
+    // =========================================================================
+    function connectMQTT() {
+      if (isSimulating) return;
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (_) {}
+      }
+
+      document.getElementById('deviceTopicText').textContent = `ID: ${config.deviceId}`;
+      setConnectionBadge('connecting', 'Menghubungkan MQTT...');
+
+      const clientId = 'web-kitchen-' + Math.random().toString(16).slice(2, 10);
+      const opts = {
+        clientId,
+        clean: true,
+        connectTimeout: 5000,
+        reconnectPeriod: 3000
+      };
+      if (config.username) opts.username = config.username;
+      if (config.password) opts.password = config.password;
+
+      try {
+        mqttClient = mqtt.connect(config.brokerUrl, opts);
+      } catch (err) {
+        setConnectionBadge('error', 'URL Broker Tidak Valid');
+        return;
+      }
+
+      const telemetryTopic = `smartkitchen/${config.deviceId}/telemetry`;
+
+      mqttClient.on('connect', () => {
+        setConnectionBadge('connected', 'Terhubung (MQTT WSS)');
+        mqttClient.subscribe(telemetryTopic, { qos: 0 });
+      });
+
+      mqttClient.on('message', (topic, message) => {
+        if (isSimulating || topic !== telemetryTopic) return;
+        try {
+          const data = JSON.parse(message.toString());
+          handleIncomingTelemetry(data);
+        } catch (e) {
+          console.warn('Payload JSON tidak valid:', e);
+        }
+      });
+
+      mqttClient.on('reconnect', () => {
+        if (!isSimulating) setConnectionBadge('connecting', 'Menghubungkan ulang...');
+      });
+
+      mqttClient.on('error', () => {
+        if (!isSimulating) setConnectionBadge('error', 'Gagal Konek Broker');
+      });
+
+      mqttClient.on('close', () => {
+        if (!isSimulating) setConnectionBadge('offline', 'Terputus');
+      });
+    }
+
+    function setConnectionBadge(status, text) {
+      const dot = document.getElementById('connDot');
+      const label = document.getElementById('connText');
+      label.textContent = text;
+
+      const styles = {
+        connected: 'w-2 h-2 rounded-full bg-emerald-400',
+        connecting: 'w-2 h-2 rounded-full bg-amber-400 animate-pulse',
+        sim: 'w-2 h-2 rounded-full bg-sky-400 animate-pulse',
+        error: 'w-2 h-2 rounded-full bg-red-500',
+        offline: 'w-2 h-2 rounded-full bg-slate-500'
+      };
+      dot.className = styles[status] || styles.offline;
+    }
+
+    // =========================================================================
+    // 6. MODE SIMULASI INTERNAL (500ms) UNTUK PENGUJIAN TANPA ESP32
+    // =========================================================================
+    const btnDemoToggle = document.getElementById('btnDemoToggle');
+    const simToolbar = document.getElementById('simToolbar');
+
+    btnDemoToggle.addEventListener('click', () => {
+      isSimulating = !isSimulating;
+      if (isSimulating) {
+        if (mqttClient) {
+          try { mqttClient.end(true); } catch (_) {}
+        }
+        document.getElementById('btnDemoLabel').textContent = 'Mode Simulasi: ON';
+        simToolbar.classList.remove('hidden');
+        setConnectionBadge('sim', 'Simulasi 500ms Aktif');
+        startSimulationLoop();
+      } else {
+        stopSimulationLoop();
+        document.getElementById('btnDemoLabel').textContent = 'Mode Simulasi: OFF';
+        simToolbar.classList.add('hidden');
+        connectMQTT();
+      }
+    });
+
+    function setSimScenario(scenario) {
+      simScenario = scenario;
+    }
+
+    function startSimulationLoop() {
+      stopSimulationLoop();
+      let prevSmoke = 420;
+      let smoke = 420;
+      let temp = 28.5;
+
+      simTimer = setInterval(() => {
+        simStep++;
+        let targetClass = simScenario;
+        if (simScenario === 'auto') {
+          const cycle = simStep % 45;
+          if (cycle < 15) targetClass = 0;
+          else if (cycle < 30) targetClass = 1;
+          else targetClass = 2;
+        }
+
+        if (targetClass === 0) {
+          smoke = Math.round(smoke + (420 - smoke) * 0.25 + (Math.random() * 24 - 12));
+          temp = temp + (28.5 - temp) * 0.2 + (Math.random() * 0.4 - 0.2);
+        } else if (targetClass === 1) {
+          smoke = Math.round(smoke + (1450 - smoke) * 0.22 + (Math.random() * 50 - 20));
+          temp = temp + (37.5 - temp) * 0.18 + (Math.random() * 0.6 - 0.2);
+        } else {
+          smoke = Math.round(smoke + (3100 - smoke) * 0.28 + (Math.random() * 120 - 30));
+          temp = temp + (49.0 - temp) * 0.2 + (Math.random() * 0.8 - 0.2);
+        }
+
+        smoke = clampInt(smoke, 100, 4095);
+        const delta = smoke - prevSmoke;
+        prevSmoke = smoke;
+
+        // Simulasi Decision Tree sederhana
+        let kClass = 0;
+        if (smoke >= 2200 || (smoke >= 1600 && delta > 80) || temp >= 44.0) kClass = 2;
+        else if (smoke >= 900 || temp >= 34.0) kClass = 1;
+
+        const isManual = modeSwitch.checked;
+        let pwm = 0;
+        if (isManual) {
+          pwm = Number(pwmSlider.value);
+        } else {
+          pwm = kClass === 0 ? 0 : (kClass === 1 ? 180 : 255);
+        }
+
+        handleIncomingTelemetry({
+          smokeRaw: smoke,
+          deltaSmoke: delta,
+          tempC: Number(temp.toFixed(1)),
+          kitchenClass: kClass,
+          fanPwm: pwm,
+          fanPercent: Math.round((pwm / 255) * 100),
+          mode: isManual ? 'MANUAL' : 'AUTO'
+        });
+      }, 500);
+    }
+
+    function stopSimulationLoop() {
+      if (simTimer) {
+        clearInterval(simTimer);
+        simTimer = null;
+      }
+    }
+
+    // =========================================================================
+    // 7. MODAL SETTINGS & UTILITAS
+    // =========================================================================
+    const settingsModal = document.getElementById('settingsModal');
+    document.getElementById('btnOpenSettings').addEventListener('click', () => {
+      document.getElementById('inputBrokerUrl').value = config.brokerUrl;
+      document.getElementById('inputDeviceId').value = config.deviceId;
+      document.getElementById('inputUsername').value = config.username || '';
+      document.getElementById('inputPassword').value = config.password || '';
+      settingsModal.classList.remove('hidden');
+      settingsModal.classList.add('flex');
+    });
+
+    function closeSettingsModal() {
+      settingsModal.classList.add('hidden');
+      settingsModal.classList.remove('flex');
+    }
+
+    document.getElementById('btnCloseSettings').addEventListener('click', closeSettingsModal);
+    document.getElementById('btnCancelSettings').addEventListener('click', closeSettingsModal);
+
+    document.getElementById('settingsForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      config = {
+        brokerUrl: document.getElementById('inputBrokerUrl').value.trim(),
+        deviceId: document.getElementById('inputDeviceId').value.trim(),
+        username: document.getElementById('inputUsername').value.trim(),
+        password: document.getElementById('inputPassword').value
+      };
+      localStorage.setItem('smart_kitchen_mqtt_cfg', JSON.stringify(config));
+      closeSettingsModal();
+      if (!isSimulating) connectMQTT();
+    });
+
+    document.getElementById('btnClearLog').addEventListener('click', () => {
+      const tbody = document.getElementById('activityLogBody');
+      tbody.innerHTML = `
+        <tr id="emptyLogRow">
+          <td colspan="5" class="py-6 text-center text-slate-500 text-xs">
+            Log telah dibersihkan. Menunggu transisi berikutnya...
+          </td>
+        </tr>`;
+    });
+
+    function loadConfig() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('smart_kitchen_mqtt_cfg'));
+        return saved ? { ...DEFAULT_CONFIG, ...saved } : { ...DEFAULT_CONFIG };
+      } catch {
+        return { ...DEFAULT_CONFIG };
+      }
+    }
+
+    function clampInt(val, min, max) {
+      const n = Math.round(Number(val));
+      if (Number.isNaN(n)) return min;
+      return Math.max(min, Math.min(max, n));
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // Mulai koneksi MQTT saat halaman dimuat
+    connectMQTT();
+  </script>
+</body>
+</html>
