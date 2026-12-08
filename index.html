@@ -158,6 +158,12 @@
       </div>
     </section>
 
+    <!-- Peringatan Mixed Content jika dibuka lewat HTTPS (GitHub Pages) -->
+    <section id="httpsMixedContentAlert" class="hidden rounded-2xl border border-amber-500/40 bg-amber-950/25 px-4 py-3 text-xs text-amber-200 space-y-1">
+      <p class="font-bold text-amber-300">Koneksi ke ESP32 lokal (<code>http://</code>) terblokir karena dashboard dibuka melalui <code>https://</code>.</p>
+      <p><b>Cara mengatasinya:</b> (1) Buka file <code>index.html</code> langsung dari komputer Anda (klik dua kali), <b>atau</b> (2) Jika tetap memakai GitHub Pages, klik ikon setelan situs di sebelah kiri address bar Chrome → <b>Site settings</b> → ubah <b>Insecure content</b> menjadi <b>Allow</b>, lalu refresh.</p>
+    </section>
+
     <!-- 1. KARTU STATUS UTAMA (STATUS BANNER) -->
     <section id="statusBanner"
       class="rounded-2xl border-2 border-emerald-500/40 bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-900 p-5 sm:p-6 transition-all duration-300 shadow-lg">
@@ -1194,12 +1200,20 @@
 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        document.getElementById('httpsMixedContentAlert').classList.add('hidden');
         setConnectionBadge('connected', `Terhubung (${intervalMs}ms)`);
         handleIncomingTelemetry(data);
       } catch (err) {
         clearTimeout(timeoutId);
         if (pollingActive && !isSimulating) {
-          setConnectionBadge('error', 'ESP32 Tidak Terjangkau');
+          const isHttpsMixed = (window.location.protocol === 'https:' && endpoint.startsWith('http://'));
+          if (isHttpsMixed) {
+            document.getElementById('httpsMixedContentAlert').classList.remove('hidden');
+            setConnectionBadge('error', 'HTTPS blokir http:// (izinkan Insecure Content)');
+          } else {
+            document.getElementById('httpsMixedContentAlert').classList.add('hidden');
+            setConnectionBadge('error', 'ESP32 Tidak Terjangkau');
+          }
         }
       }
 
@@ -1215,11 +1229,7 @@
       const endpoint = getKitchenEndpoint(config);
       const intervalMs = clampInt(config.pollIntervalMs, 200, 60000);
       document.getElementById('deviceEndpointText').textContent = `${endpoint} (${intervalMs}ms)`;
-
-      if (window.location.protocol === 'https:' && endpoint.startsWith('http://')) {
-        setConnectionBadge('error', 'HTTPS blokir http:// lokal');
-        return;
-      }
+      document.getElementById('httpsMixedContentAlert').classList.add('hidden');
 
       setConnectionBadge('connecting', 'Menghubungkan ESP32...');
       pollingActive = true;
@@ -1251,6 +1261,7 @@
       isSimulating = !isSimulating;
       if (isSimulating) {
         stopEspPolling();
+        document.getElementById('httpsMixedContentAlert').classList.add('hidden');
         document.getElementById('btnDemoLabel').textContent = 'Mode Simulasi: ON';
         simToolbar.classList.remove('hidden');
         setConnectionBadge('sim', 'Simulasi 500ms Aktif');
