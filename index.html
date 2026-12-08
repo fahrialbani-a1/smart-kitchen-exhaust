@@ -28,9 +28,6 @@
   <!-- Chart.js via CDN -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
-  <!-- MQTT.js via CDN (Mendukung WSS untuk GitHub Pages HTTPS) -->
-  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-
   <style>
     @keyframes fan-spin {
       from { transform: rotate(0deg); }
@@ -194,7 +191,7 @@
         <div class="flex items-center justify-between md:flex-col md:items-end gap-1 border-t md:border-t-0 border-slate-800 pt-3 md:pt-0 text-right">
           <span class="text-xs uppercase tracking-wider text-slate-400">Pembaruan Terakhir</span>
           <span id="lastUpdateText" class="font-mono text-sm sm:text-base font-semibold text-slate-200">--:--:--</span>
-          <span id="deviceTopicText" class="text-[11px] font-mono text-slate-500">ID: kitchen-esp32-01</span>
+          <span id="deviceEndpointText" class="text-[11px] font-mono text-slate-500">GET /api/kitchen (500ms)</span>
         </div>
       </div>
     </section>
@@ -444,48 +441,40 @@
     </section>
   </main>
 
-  <!-- Modal Pengaturan Koneksi MQTT (GitHub Pages HTTPS Ready) -->
+  <!-- Modal Pengaturan Koneksi Web Server Lokal ESP32 -->
   <div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-[#111827] p-6 shadow-2xl">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold text-white">Pengaturan Koneksi IoT (MQTT WSS)</h3>
+        <h3 class="text-lg font-bold text-white">Koneksi Web Server Lokal ESP32</h3>
         <button id="btnCloseSettings" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
       </div>
-      <p class="text-xs text-slate-400 mb-4">
-        Menggunakan protokol <b>MQTT over WebSocket Secure (WSS)</b> agar dashboard berjalan mulus di <b>GitHub Pages (HTTPS)</b> tanpa error Mixed Content.
+      <p class="text-xs text-slate-400 leading-relaxed mb-4">
+        Hubungkan dashboard langsung ke IP lokal ESP32 di jaringan WiFi yang sama (atau simpan <code class="text-sky-400">index.html</code> di LittleFS/SPIFFS ESP32 lalu kosongkan URL agar memakai origin yang sama).
       </p>
 
-      <form id="settingsForm" class="space-y-3.5">
+      <div class="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 mb-4 font-mono text-xs space-y-1.5">
+        <p class="text-sky-400 font-semibold mb-1">Kontrak Endpoint ESP32:</p>
+        <p class="text-slate-300">• <span class="text-emerald-400 font-bold">GET</span> &nbsp;/api/kitchen <span class="text-slate-400">→ JSON data sensor &amp; kipas</span></p>
+        <p class="text-slate-300">• <span class="text-amber-400 font-bold">POST</span> /api/kitchen <span class="text-slate-400">→ update mode / fanPwm</span></p>
+      </div>
+
+      <form id="settingsForm" class="space-y-4">
         <div>
-          <label class="block text-xs font-semibold text-slate-300 mb-1">Broker WebSocket URL (WSS)</label>
-          <input id="inputBrokerUrl" type="text" required
-            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
-            placeholder="wss://broker.emqx.io:8084/mqtt" />
+          <label class="block text-xs font-semibold text-slate-300 mb-1.5">Alamat Base URL ESP32</label>
+          <input id="inputBaseUrl" type="text"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+            placeholder="http://192.168.1.100 (kosongkan jika di LittleFS)" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-300 mb-1">Device ID (Harus sama dengan ESP32)</label>
-          <input id="inputDeviceId" type="text" required
-            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
-            placeholder="kitchen-esp32-01" />
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Username (Opsional)</label>
-            <input id="inputUsername" type="text"
-              class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
-              placeholder="kosongkan jika publik" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Password (Opsional)</label>
-            <input id="inputPassword" type="password"
-              class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
-              placeholder="••••••••" />
-          </div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1.5">Interval Polling (ms)</label>
+          <input id="inputPollInterval" type="number" min="200" max="60000" required
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+            placeholder="500" />
         </div>
 
-        <div class="pt-2 flex justify-end gap-2">
-          <button type="button" id="btnCancelSettings" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">Batal</button>
-          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer">Simpan & Hubungkan</button>
+        <div class="pt-2 flex justify-end gap-2.5">
+          <button type="button" id="btnCancelSettings" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition cursor-pointer">Simpan &amp; Hubungkan</button>
         </div>
       </form>
     </div>
@@ -496,15 +485,22 @@
     // 1. KONFIGURASI & STATE APLIKASI
     // =========================================================================
     const MAX_CHART_POINTS = 30;
+    const ESP_HTTP_CONFIG_KEY = 'smart_kitchen_http_cfg';
+    const isServedFromEspHttp = (
+      window.location.protocol === 'http:' &&
+      window.location.hostname &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    );
     const DEFAULT_CONFIG = {
-      brokerUrl: 'wss://broker.emqx.io:8084/mqtt',
-      deviceId: 'kitchen-esp32-01',
-      username: '',
-      password: ''
+      baseUrl: isServedFromEspHttp ? '' : 'http://192.168.1.100',
+      pollIntervalMs: 500
     };
 
     let config = loadConfig();
-    let mqttClient = null;
+    let pollTimer = null;
+    let pollAbortController = null;
+    let pollingActive = false;
     let isSimulating = false;
     let simTimer = null;
     let simScenario = 'auto';
@@ -1121,7 +1117,7 @@
       sliderPctReadout.textContent = Math.round((pwm / 255) * 100);
     }
 
-    function sendControlCommand(mode, pwm) {
+    async function sendControlCommand(mode, pwm) {
       controlPendingUntil = Date.now() + 1500;
       const cmd = { mode, pwm: clampInt(pwm, 0, 255) };
 
@@ -1135,70 +1131,99 @@
         return;
       }
 
-      // Kirim via MQTT ke ESP32
-      if (mqttClient && mqttClient.connected) {
-        const controlTopic = `smartkitchen/${config.deviceId}/control`;
-        mqttClient.publish(controlTopic, JSON.stringify(cmd), { qos: 0, retain: false });
+      // Kirim via HTTP POST /api/kitchen ke ESP32
+      const endpoint = getKitchenEndpoint();
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cmd)
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          if (updated && typeof updated === 'object') {
+            handleIncomingTelemetry(updated);
+          }
+        }
+      } catch (err) {
+        console.warn('Gagal mengirim perintah kontrol ke ESP32:', err);
       }
     }
 
     // =========================================================================
-    // 5. KONEKSI MQTT OVER WSS (COMPATIBLE DENGAN GITHUB PAGES HTTPS)
+    // 5. KONEKSI HTTP REST POLLING KE WEB SERVER LOKAL ESP32 (/api/kitchen)
     // =========================================================================
-    function connectMQTT() {
-      if (isSimulating) return;
-      if (mqttClient) {
-        try { mqttClient.end(true); } catch (_) {}
+    function normalizeBaseUrl(rawUrl) {
+      return String(rawUrl || '').trim().replace(/\/+$/, '');
+    }
+
+    function getKitchenEndpoint(cfg = config) {
+      const base = normalizeBaseUrl(cfg.baseUrl);
+      return `${base}/api/kitchen`;
+    }
+
+    function stopEspPolling() {
+      pollingActive = false;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
       }
+      if (pollAbortController) {
+        try { pollAbortController.abort(); } catch (_) {}
+        pollAbortController = null;
+      }
+    }
 
-      document.getElementById('deviceTopicText').textContent = `ID: ${config.deviceId}`;
-      setConnectionBadge('connecting', 'Menghubungkan MQTT...');
+    async function pollEspOnce() {
+      if (!pollingActive || isSimulating) return;
 
-      const clientId = 'web-kitchen-' + Math.random().toString(16).slice(2, 10);
-      const opts = {
-        clientId,
-        clean: true,
-        connectTimeout: 5000,
-        reconnectPeriod: 3000
-      };
-      if (config.username) opts.username = config.username;
-      if (config.password) opts.password = config.password;
+      const endpoint = getKitchenEndpoint(config);
+      const intervalMs = clampInt(config.pollIntervalMs, 200, 60000);
+      pollAbortController = new AbortController();
+      const timeoutId = setTimeout(() => {
+        if (pollAbortController) pollAbortController.abort();
+      }, Math.max(2000, intervalMs * 2));
 
       try {
-        mqttClient = mqtt.connect(config.brokerUrl, opts);
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: pollAbortController.signal
+        });
+        clearTimeout(timeoutId);
+
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        setConnectionBadge('connected', `Terhubung (${intervalMs}ms)`);
+        handleIncomingTelemetry(data);
       } catch (err) {
-        setConnectionBadge('error', 'URL Broker Tidak Valid');
+        clearTimeout(timeoutId);
+        if (pollingActive && !isSimulating) {
+          setConnectionBadge('error', 'ESP32 Tidak Terjangkau');
+        }
+      }
+
+      if (pollingActive && !isSimulating) {
+        pollTimer = setTimeout(pollEspOnce, intervalMs);
+      }
+    }
+
+    function startEspPolling() {
+      if (isSimulating) return;
+      stopEspPolling();
+
+      const endpoint = getKitchenEndpoint(config);
+      const intervalMs = clampInt(config.pollIntervalMs, 200, 60000);
+      document.getElementById('deviceEndpointText').textContent = `${endpoint} (${intervalMs}ms)`;
+
+      if (window.location.protocol === 'https:' && endpoint.startsWith('http://')) {
+        setConnectionBadge('error', 'HTTPS blokir http:// lokal');
         return;
       }
 
-      const telemetryTopic = `smartkitchen/${config.deviceId}/telemetry`;
-
-      mqttClient.on('connect', () => {
-        setConnectionBadge('connected', 'Terhubung (MQTT WSS)');
-        mqttClient.subscribe(telemetryTopic, { qos: 0 });
-      });
-
-      mqttClient.on('message', (topic, message) => {
-        if (isSimulating || topic !== telemetryTopic) return;
-        try {
-          const data = JSON.parse(message.toString());
-          handleIncomingTelemetry(data);
-        } catch (e) {
-          console.warn('Payload JSON tidak valid:', e);
-        }
-      });
-
-      mqttClient.on('reconnect', () => {
-        if (!isSimulating) setConnectionBadge('connecting', 'Menghubungkan ulang...');
-      });
-
-      mqttClient.on('error', () => {
-        if (!isSimulating) setConnectionBadge('error', 'Gagal Konek Broker');
-      });
-
-      mqttClient.on('close', () => {
-        if (!isSimulating) setConnectionBadge('offline', 'Terputus');
-      });
+      setConnectionBadge('connecting', 'Menghubungkan ESP32...');
+      pollingActive = true;
+      pollEspOnce();
     }
 
     function setConnectionBadge(status, text) {
@@ -1225,9 +1250,7 @@
     btnDemoToggle.addEventListener('click', () => {
       isSimulating = !isSimulating;
       if (isSimulating) {
-        if (mqttClient) {
-          try { mqttClient.end(true); } catch (_) {}
-        }
+        stopEspPolling();
         document.getElementById('btnDemoLabel').textContent = 'Mode Simulasi: ON';
         simToolbar.classList.remove('hidden');
         setConnectionBadge('sim', 'Simulasi 500ms Aktif');
@@ -1236,7 +1259,7 @@
         stopSimulationLoop();
         document.getElementById('btnDemoLabel').textContent = 'Mode Simulasi: OFF';
         simToolbar.classList.add('hidden');
-        connectMQTT();
+        startEspPolling();
       }
     });
 
@@ -1311,11 +1334,12 @@
     // 7. MODAL SETTINGS & UTILITAS
     // =========================================================================
     const settingsModal = document.getElementById('settingsModal');
+    const inputBaseUrl = document.getElementById('inputBaseUrl');
+    const inputPollInterval = document.getElementById('inputPollInterval');
+
     document.getElementById('btnOpenSettings').addEventListener('click', () => {
-      document.getElementById('inputBrokerUrl').value = config.brokerUrl;
-      document.getElementById('inputDeviceId').value = config.deviceId;
-      document.getElementById('inputUsername').value = config.username || '';
-      document.getElementById('inputPassword').value = config.password || '';
+      inputBaseUrl.value = config.baseUrl;
+      inputPollInterval.value = config.pollIntervalMs;
       settingsModal.classList.remove('hidden');
       settingsModal.classList.add('flex');
     });
@@ -1331,14 +1355,12 @@
     document.getElementById('settingsForm').addEventListener('submit', (e) => {
       e.preventDefault();
       config = {
-        brokerUrl: document.getElementById('inputBrokerUrl').value.trim(),
-        deviceId: document.getElementById('inputDeviceId').value.trim(),
-        username: document.getElementById('inputUsername').value.trim(),
-        password: document.getElementById('inputPassword').value
+        baseUrl: normalizeBaseUrl(inputBaseUrl.value),
+        pollIntervalMs: clampInt(inputPollInterval.value, 200, 60000)
       };
-      localStorage.setItem('smart_kitchen_mqtt_cfg', JSON.stringify(config));
+      localStorage.setItem(ESP_HTTP_CONFIG_KEY, JSON.stringify(config));
       closeSettingsModal();
-      if (!isSimulating) connectMQTT();
+      if (!isSimulating) startEspPolling();
     });
 
     document.getElementById('btnClearLog').addEventListener('click', () => {
@@ -1356,7 +1378,13 @@
 
     function loadConfig() {
       try {
-        const saved = JSON.parse(localStorage.getItem('smart_kitchen_mqtt_cfg'));
+        const saved = JSON.parse(localStorage.getItem(ESP_HTTP_CONFIG_KEY));
+        if (isServedFromEspHttp) {
+          return {
+            baseUrl: '',
+            pollIntervalMs: saved ? clampInt(saved.pollIntervalMs, 200, 60000) : 500
+          };
+        }
         return saved ? { ...DEFAULT_CONFIG, ...saved } : { ...DEFAULT_CONFIG };
       } catch {
         return { ...DEFAULT_CONFIG };
@@ -1377,9 +1405,9 @@
         .replace(/"/g, '&quot;');
     }
 
-    // Pulihkan log tersimpan & mulai koneksi MQTT saat halaman dimuat
+    // Pulihkan log tersimpan & mulai HTTP polling ke Web Server lokal ESP32
     restoreStoredLogsToTable();
-    connectMQTT();
+    startEspPolling();
   </script>
 </body>
 </html>

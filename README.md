@@ -1,59 +1,60 @@
-# Smart Kitchen Exhaust Fan — IoT Dashboard (ESP32 + Decision Tree ML)
+# Smart Kitchen Exhaust Fan — IoT Dashboard (ESP32 Web Server Lokal + Decision Tree ML)
 
-Web Dashboard IoT real-time untuk monitoring dan kontrol **Smart Kitchen Exhaust Fan** berbasis **ESP32** dan **Decision Tree Machine Learning**, dirancang agar siap di-host langsung menggunakan **GitHub Pages (HTTPS)**.
+Web Dashboard IoT real-time untuk monitoring dan kontrol **Smart Kitchen Exhaust Fan** berbasis **ESP32** dan **Decision Tree Machine Learning**, terhubung langsung ke **Web Server Lokal ESP32** melalui **HTTP REST API (`/api/kitchen`)** dalam satu jaringan Wi-Fi tanpa broker MQTT.
 
-## Arsitektur Komunikasi (GitHub Pages Ready)
-
-Karena GitHub Pages berjalan di protokol **HTTPS**, browser akan memblokir koneksi WebSocket lokal tidak terenkripsi (`ws://192.168.x.x`). Oleh karena itu, sistem ini menggunakan protokol **MQTT over WebSocket Secure (WSS)**:
+## Arsitektur & Kontrak Endpoint ESP32
 
 ```text
-[ESP32 + MQ-2 + DS18B20] --(MQTT TCP :1883)--> [MQTT Broker] <--(MQTT WSS :8084)-- [Web Dashboard (GitHub Pages HTTPS)]
+[ESP32 + MQ-2 + DS18B20] <--(Wi-Fi LAN • GET/POST /api/kitchen)--> [Browser Web Dashboard]
 ```
 
-- **Telemetry (`500ms`)**: ESP32 -> topik `smartkitchen/<DEVICE_ID>/telemetry`
-- **Control (Auto/Manual/PWM)**: Dashboard -> topik `smartkitchen/<DEVICE_ID>/control`
-
-> **Tips Keamanan:** Pada broker publik (`broker.emqx.io`), ubah `DEVICE_ID` menjadi nama unik milik Anda sendiri (misalnya `kitchen-budi-9942`) pada kode ESP32 dan menu **Koneksi** di dashboard, atau gunakan broker privat seperti HiveMQ Cloud / EMQX Cloud.
+- `GET /api/kitchen` → Mengambil JSON data sensor (`smokeRaw`, `deltaSmoke`, `tempC`, `kitchenClass`, `fanPwm`, `fanPercent`, `mode`) sesuai **Interval Polling (ms)** (default `500 ms`).
+- `POST /api/kitchen` → Mengirim perubahan kontrol `mode` (`AUTO`/`MANUAL`) & `pwm` (`0–255`) dari dashboard ke ESP32.
+- **Fallback Access Point**: Jika Wi-Fi router (`WIFI_SSID`) tidak terjangkau dalam 15 detik, ESP32 otomatis membuka Wi-Fi AP **`SmartKitchen-Exhaust`** (password `12345678`, Base URL `http://192.168.4.1`).
 
 ---
 
 ## Struktur File
 
-- `index.html` — Aplikasi Web Dashboard lengkap (HTML5, Tailwind CSS CDN, Chart.js CDN, MQTT.js CDN) termasuk **Mode Simulasi 500ms** dan **Auto-Save / Export Log ke CSV**.
-- `esp32/smart_kitchen_exhaust.ino` — Kode Arduino IDE untuk ESP32 (pembacaan MQ-2 & DS18B20 non-blocking, pemanggilan `predictKitchenState()`, PWM kipas, dan pub/sub JSON MQTT).
-
----
-
-## Cara Deploy Web Dashboard ke GitHub Pages
-
-1. Buat repository baru di GitHub (misalnya `smart-kitchen-exhaust`).
-2. Upload file `index.html` dan `README.md` (dan folder `esp32/` jika ingin disimpan bersama) ke branch `main`.
-3. Buka **Settings** > **Pages** di repository GitHub Anda.
-4. Pada bagian **Build and deployment**:
-   - **Source**: pilih **Deploy from a branch**
-   - **Branch**: pilih `main` dan folder `/ (root)`, lalu klik **Save**.
-5. Tunggu 1–2 menit hingga URL GitHub Pages muncul (contoh: `https://username.github.io/smart-kitchen-exhaust/`).
-6. Buka URL tersebut. Anda bisa langsung klik tombol **Mode Simulasi: OFF** menjadi **ON** untuk menguji seluruh tampilan dan kontrol sebelum menghubungkan ESP32.
+- `index.html` — Web Dashboard lengkap (HTML5, Tailwind CSS CDN, Chart.js CDN, HTTP Fetch Polling) + **Mode Simulasi 500ms** + **Auto-Save / Download CSV**.
+- `esp32/smart_kitchen_exhaust.ino` — Kode Arduino IDE untuk ESP32 menggunakan library bawaan `WiFi.h`, `WebServer.h`, `ESPmDNS.h`, `LittleFS.h`, pembacaan MQ-2 & DS18B20 non-blocking, `predictKitchenState()`, dan PWM kipas.
 
 ---
 
 ## Cara Setup Kode ESP32 (Arduino IDE)
 
 1. Install library berikut melalui **Sketch > Include Library > Manage Libraries...**:
-   - `PubSubClient` (Nick O'Leary)
-   - `ArduinoJson` (Benoit Blanchon)
-   - `OneWire` (Paul Stoffregen)
-   - `DallasTemperature` (Miles Burton)
+   - `ArduinoJson` (oleh **Benoit Blanchon**)
+   - `OneWire` (oleh **Paul Stoffregen**)
+   - `DallasTemperature` (oleh **Miles Burton**)
+   *(Library `WiFi.h`, `WebServer.h`, `ESPmDNS.h`, dan `LittleFS.h` sudah bawaan ESP32 Core, tidak perlu install tambahan.)*
 2. Buka `esp32/smart_kitchen_exhaust.ino`.
-3. Isi `WIFI_SSID`, `WIFI_PASSWORD`, dan samakan `DEVICE_ID` dengan yang ada di Web Dashboard.
-4. Ganti isi fungsi `predictKitchenState(int smokeRaw, int deltaSmoke, float tempC)` dengan logika Decision Tree asli milik Anda (tanpa mengubah struktur `loop()`).
-5. Upload ke board ESP32 dan pantau Serial Monitor (`115200 baud`).
+3. Isi `WIFI_SSID` dan `WIFI_PASSWORD` sesuai Wi-Fi lokal Anda.
+4. Tempel/sesuaikan logika fungsi `predictKitchenState(int smokeRaw, int deltaSmoke, float tempC)` Anda tanpa mengubah alur `loop()`.
+5. Upload ke ESP32 dan buka Serial Monitor (`115200 baud`) untuk melihat Base URL IP ESP32 (misal `http://10.146.166.50` atau `http://kitchen-fan.local`).
+
+---
+
+## Cara Menghubungkan Dashboard ke ESP32
+
+### Opsi 1: Buka `index.html` di PC/HP (Satu Jaringan Wi-Fi)
+1. Buka file `index.html` langsung di browser (`file:///...`).
+2. Klik tombol **Koneksi** di pojok kanan atas.
+3. Isi **Alamat Base URL ESP32** dengan IP yang muncul di Serial Monitor (contoh: `http://10.146.166.50`).
+4. Isi **Interval Polling (ms)** (default `500`, atau `1000`), lalu klik **Simpan & Hubungkan**.
+
+### Opsi 2: Simpan `index.html` di LittleFS ESP32
+1. Salin `index.html` ke dalam folder `data/index.html` di folder sketch ESP32, lalu upload ke LittleFS.
+2. Buka `http://<IP_ESP32>/` di browser.
+3. Pada modal **Koneksi**, **kosongkan** field **Alamat Base URL ESP32** agar dashboard otomatis memakai origin yang sama (`/api/kitchen`).
+
+> **Catatan:** Jangan membuka mode HTTP lokal (`http://192.168.x.x`) dari URL `https://` (seperti GitHub Pages) karena browser memblokir permintaan `http://` dari halaman `https://` (*Mixed Content*).
 
 ---
 
 ## Format Payload JSON
 
-### Telemetry (ESP32 -> Dashboard, setiap 500ms)
+### Response `GET /api/kitchen` & `POST /api/kitchen`
 ```json
 {
   "smokeRaw": 1420,
@@ -66,7 +67,7 @@ Karena GitHub Pages berjalan di protokol **HTTPS**, browser akan memblokir konek
 }
 ```
 
-### Control (Dashboard -> ESP32)
+### Body Request `POST /api/kitchen`
 ```json
 {
   "mode": "MANUAL",
