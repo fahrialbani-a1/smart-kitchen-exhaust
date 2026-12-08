@@ -708,12 +708,17 @@
       document.getElementById('lastUpdateText').textContent = nowStr;
 
       // 2) Update Suhu Card
-      document.getElementById('tempValue').textContent = tempC.toFixed(1);
-      const tempPct = clampInt(((tempC - 15) / 65) * 100, 0, 100);
+      const ds18b20Ok = (payload.ds18b20Ok !== false);
+      document.getElementById('tempValue').textContent = ds18b20Ok ? tempC.toFixed(1) : '--.-';
+      const tempPct = ds18b20Ok ? clampInt(((tempC - 15) / 65) * 100, 0, 100) : 0;
       document.getElementById('tempGaugeBar').style.width = `${tempPct}%`;
       const tempLabel = document.getElementById('tempStatusLabel');
       const tempIconBox = document.getElementById('tempIconBox');
-      if (tempC >= 45) {
+      if (!ds18b20Ok) {
+        tempLabel.textContent = 'Sensor Terputus';
+        tempLabel.className = 'font-semibold text-red-400';
+        tempIconBox.className = 'w-12 h-12 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400';
+      } else if (tempC >= 45) {
         tempLabel.textContent = 'Panas Tinggi';
         tempLabel.className = 'font-semibold text-red-400';
         tempIconBox.className = 'w-12 h-12 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400';
