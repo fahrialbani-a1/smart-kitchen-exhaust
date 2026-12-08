@@ -1207,7 +1207,10 @@
         clearTimeout(timeoutId);
         if (pollingActive && !isSimulating) {
           const isHttpsMixed = (window.location.protocol === 'https:' && endpoint.startsWith('http://'));
-          if (isHttpsMixed) {
+          if (err && err.name === 'AbortError') {
+            document.getElementById('httpsMixedContentAlert').classList.add('hidden');
+            setConnectionBadge('error', 'ESP32 Timeout / Tidak Merespons');
+          } else if (isHttpsMixed) {
             document.getElementById('httpsMixedContentAlert').classList.remove('hidden');
             setConnectionBadge('error', 'HTTPS blokir http:// (izinkan Insecure Content)');
           } else {
